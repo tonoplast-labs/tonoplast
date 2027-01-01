@@ -995,7 +995,10 @@ class TonoplastClient:
         quarantine_defect_pct: float = 0.0,
         demand_surge_multiplier: float = 1.0,
     ) -> Dict[str, Any]:
-        """Evaluates all 5 DuckDB SQL analytical views for baseline or what-if disruption scenarios."""
+        """Materialize active analytical marts for baseline or what-if disruption scenarios.
+
+        Full historical ASN lineage remains available through the SQL view.
+        """
         import time
 
         with _DUCKDB_LOCK:
@@ -1052,7 +1055,11 @@ class TonoplastClient:
                 }
             else:
                 inv_mart = timed("view_inventory_true_atp", f"SELECT * FROM {s}.vw_inventory_true_atp")
-                asn_joined = timed("view_asn_harmonized_lineage", f"SELECT * FROM {s}.vw_asn_harmonized_lineage")
+                asn_joined = timed(
+                    "view_asn_harmonized_lineage",
+                    f"SELECT * FROM {s}.vw_asn_harmonized_lineage "
+                    "WHERE COALESCE(legacy_etl_status, '') != 'HISTORICAL_ARCHIVE'",
+                )
                 triage_queue = timed("view_triage_dispatch_queue", f"SELECT * FROM {s}.vw_triage_dispatch_queue")
                 ap_mart = timed("view_ap_three_way_reconciliation", f"SELECT * FROM {s}.vw_ap_three_way_reconciliation")
                 t_exp = time.perf_counter()
@@ -1674,10 +1681,17 @@ class TonoplastClient:
             inv_df = marts.get("inventory_mart", pd.DataFrame()).copy()
             bom_df = marts.get("bom_risk_mart", pd.DataFrame()).copy()
             triage_df = marts.get("triage_queue", pd.DataFrame()).copy()
-            asn_df = marts.get("asn_lineage_mart", pd.DataFrame()).copy()
             ap_df = marts.get("ap_reconciliation_mart", pd.DataFrame()).copy()
 
-            asn_sheet_df = triage_df if len(triage_df) > 0 else asn_df
+            # Keep the workbook's full-lineage fallback and total unchanged,
+            # fetching archive details only when this explicit export needs them.
+            lineage_view = f"{self.sql_schema}.vw_asn_harmonized_lineage"
+            if len(triage_df) > 0:
+                asn_sheet_df = triage_df
+                total_asns = self.conn.execute(f"SELECT COUNT(*) FROM {lineage_view}").fetchone()[0]
+            else:
+                asn_sheet_df = self._fetch_df(f"SELECT * FROM {lineage_view}")
+                total_asns = len(asn_sheet_df)
             if len(asn_sheet_df) > 0 and "po_ordered_qty" in asn_sheet_df.columns and "harmonized_shipped_qty" in asn_sheet_df.columns:
                 po_q = pd.to_numeric(asn_sheet_df["po_ordered_qty"], errors="coerce").fillna(0.0)
                 ship_q = pd.to_numeric(asn_sheet_df["harmonized_shipped_qty"], errors="coerce").fillna(0.0)
@@ -1716,7 +1730,7 @@ class TonoplastClient:
                 ("DuckDB Schema", self.schema, f"State version {self.state_version}"),
                 ("Generated At (UTC)", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"), "Point-in-time snapshot"),
                 ("Local Integrity Hash Chain", "VERIFIED" if chain_valid else "MISMATCH", f"{len(audit_df)} audit event(s)"),
-                ("Total ASNs Evaluated", len(asn_df), "Rows in ASN_LINES_RAW"),
+                ("Total ASNs Evaluated", total_asns, "Rows in ASN_LINES_RAW"),
                 ("Exceptions Queued", len(triage_df), "Rows in vw_triage_dispatch_queue"),
                 ("Unmatched PO Dispatches", unmatched_pos, "Dispatches missing matching PO line"),
                 ("Active Shortage Dispatches", active_threats, "Dispatches linked to line stoppage exposure"),

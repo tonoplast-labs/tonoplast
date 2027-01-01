@@ -244,3 +244,68 @@ def test_s5_views_uom_and_date_fast_path_parity(tmp_path) -> None:
         assert pd.isna(by_id.loc["ASN-FP-BAD", "harmonized_eta_date"])
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("has_triage", [False, True])
+def test_s5_archive_lineage_is_lazy_but_workbook_remains_complete(tmp_path, has_triage) -> None:
+    """Archived rows stay queryable but are not materialized in the normal cached mart."""
+    from io import BytesIO
+
+    client = TonoplastClient(data_dir=tmp_path / "ws", db_path=":memory:", demo_mode=False)
+    try:
+        client.bootstrap_schema_and_data()
+        client.ingest_table("ITEM_MASTER", validate_and_prepare_table(pd.DataFrame([{
+            "internal_part_num": "PART-ARC",
+            "part_description": "Synthetic part",
+            "base_uom": "EA",
+        }]), "ITEM_MASTER").dataframe, persist_csv=False)
+        client.ingest_table("PURCHASE_ORDER_LINES", validate_and_prepare_table(pd.DataFrame([{
+            "po_number": "PO-ARC", "line_number": 1, "supplier_id": "SUP-ARC",
+            "internal_part_num": "PART-ARC", "ordered_qty": 10.0,
+            "ordered_uom": "EA", "unit_price": 1.0,
+        }]), "PURCHASE_ORDER_LINES").dataframe, persist_csv=False)
+
+        common = {
+            "supplier_id": "SUP-ARC", "po_number_ref": "PO-ARC",
+            "po_line_number_ref": 1, "raw_supplier_sku": "PART-ARC",
+            "raw_shipped_qty": 10.0, "raw_shipped_uom": "EA",
+            "raw_eta_date": "2026-10-15", "ingested_at": "2026-10-10T08:00:00",
+        }
+        active = dict(common, asn_line_id="ACTIVE", asn_number="ASN-A",
+                      legacy_etl_status="PENDING_RECON" if has_triage else "ACCEPTED")
+        archive = [
+            dict(common, asn_line_id=f"ARCHIVE-{i}", asn_number=f"ASN-H-{i}",
+                 legacy_etl_status="HISTORICAL_ARCHIVE")
+            for i in range(250)
+        ]
+        client.ingest_table("ASN_LINES_RAW", validate_and_prepare_table(
+            pd.DataFrame([active]), "ASN_LINES_RAW").dataframe, persist_csv=False)
+        before = client.compute_analytical_marts()
+        client.ingest_table("ASN_LINES_RAW", validate_and_prepare_table(
+            pd.DataFrame([active, *archive]), "ASN_LINES_RAW").dataframe, persist_csv=False)
+        after = client.compute_analytical_marts()
+
+        # No change to the non-archive rows and active reconciliation metrics.
+        pd.testing.assert_frame_equal(before["asn_lineage_mart"], after["asn_lineage_mart"])
+        for key in ("inventory_mart", "triage_queue", "bom_risk_mart", "ap_reconciliation_mart"):
+            pd.testing.assert_frame_equal(before[key], after[key])
+        for key in ("ap_summary", "financial_roi_mart"):
+            assert before[key] == after[key]
+        assert len(after["triage_queue"]) == int(has_triage)
+        assert after["telemetry"]["total_rows_evaluated"] == before["telemetry"]["total_rows_evaluated"] + 250
+        full = client._fetch_df(f"SELECT * FROM {client.sql_schema}.vw_asn_harmonized_lineage")
+        assert len(full) == 251
+        assert (full["legacy_etl_status"] == "HISTORICAL_ARCHIVE").sum() == 250
+        assert len(client.compute_analytical_marts()["asn_lineage_mart"]) == 1
+        scenario = client.compute_analytical_marts(transit_delay_days=1)
+        assert len(scenario["asn_lineage_mart"]) == 1
+
+        workbook = pd.read_excel(BytesIO(client.export_reconciliation_workbook()), sheet_name=None)
+        summary = workbook["Executive_Summary"].set_index("Metric")
+        assert int(summary.loc["Total ASNs Evaluated", "Value"]) == 251
+        if has_triage:
+            assert set(workbook["ASN_Reconciliation"]["asn_line_id"]) == {"ACTIVE"}
+        else:
+            assert set(workbook["ASN_Reconciliation"]["asn_line_id"]) == set(full["asn_line_id"])
+    finally:
+        client.close()
