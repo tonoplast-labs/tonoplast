@@ -320,7 +320,7 @@ def test_blast_radius_analytical_marts(tmp_path) -> None:
     assert {"CRITICAL_SHORT_SHIPMENT_EXPOSED", "FALSE_STARVATION_CLEARED_BY_UDF", "DUPLICATE_PAYLOAD_SUPPRESSED"}.issubset(verdicts)
 
     initial_net_risk = float(marts["bom_risk_mart"]["revenue_at_risk_net"].sum())
-    assert initial_net_risk == pytest.approx(52_905_000.0, abs=0.01)
+    assert initial_net_risk == pytest.approx(69_900_000.0, abs=0.01)
 
     client.approve_harmonization_override(
         asn_line_id="ASN-L-9011",
@@ -744,7 +744,7 @@ def test_catalog_and_schema_same_name_qualification(tmp_path) -> None:
     assert mode == "DUCKDB_EMBEDDED"
     assert client.sql_schema == "tonoplast"
     marts = client.compute_analytical_marts()
-    assert marts["financial_roi_mart"]["net_exposure"] == pytest.approx(52_905_000.0, abs=0.01)
+    assert marts["financial_roi_mart"]["net_exposure"] == pytest.approx(69_900_000.0, abs=0.01)
     client.close()
 
 

@@ -238,7 +238,7 @@ def test_rest_api_endpoints_and_multipart_upload(tmp_path) -> None:
 
         r_sum = client.get("/api/v1/summary")
         assert r_sum.status_code == 200
-        assert r_sum.json()["exposure_summary"]["net_exposure"] == 52905000.0
+        assert r_sum.json()["exposure_summary"]["net_exposure"] == 69900000.0
 
         r_tri = client.get("/api/v1/triage")
         assert r_tri.status_code == 200

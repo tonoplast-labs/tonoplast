@@ -147,6 +147,44 @@ def _setup_base_master(
         )
 
 
+@pytest.mark.parametrize("start_b,first", [("07:00:00", "B"), ("08:00:00", "A")])
+@pytest.mark.parametrize("inbound", [False, True])
+def test_shared_component_allocation(tmp_path: Path, start_b: str, first: str, inbound: bool) -> None:
+    app = create_app(data_dir=tmp_path / "shared", db_path=":memory:", demo_mode=False, shared=False)
+    with TestClient(app) as tc:
+        stock = 40.0 if inbound else 100.0
+        items = [
+            ("SHARED", "Shared part", "Engine", "EA", 1.0, 5.0, 500.0, 0.0, 7.0, "CRITICAL"),
+            ("FG-A", "Module A", "Finished", "EA", 1.0, 20.0, 5000.0, 0.0, 5.0, "CRITICAL"),
+            ("FG-B", "Module B", "Finished", "EA", 1.0, 20.0, 5000.0, 0.0, 5.0, "CRITICAL"),
+        ]
+        pos = [("POL-A1", "PO-A-01", 1, "SUP-1", "SHARED", 60.0, "EA", 500.0, "2026-10-01", "2026-10-15", "OPEN")]
+        inv = [("LED-A1", "FAC-1", "BIN-1", "SHARED", stock, stock, 0.0, 0.0, "2026-10-10 06:00:00")]
+        bom = [(f"BOM-{k}", f"FG-{k}", "SHARED", 1.0, 0.0, 1, "STN-1") for k in ("B", "A")]
+        sched = [
+            (k, f"LINE-{k}", f"Assembly {k}", f"FG-{k}", f"2026-10-12 {start}",
+             "2026-10-14 08:00:00", 80.0, 5000.0, 1000.0, "SCHEDULED")
+            for k, start in [("B", start_b), ("A", "08:00:00")]
+        ]
+        _setup_base_master(tc, items=items, pos=pos, inv=inv, bom=bom, sched=sched)
+        if inbound:
+            asns = pd.DataFrame([
+                ("ASN-A-1", "AN-A1", "SUP-1", "PO-A-01", 1, "SHARED", 60.0, "EA", "2026-10-10", "2026-10-12", "Carrier", "T1", "EDI", "ACCEPTED", "CLEAN", "2026-10-11 08:00:00")
+            ], columns=["asn_line_id", "asn_number", "supplier_id", "po_number_ref", "po_line_number_ref", "raw_supplier_sku", "raw_shipped_qty", "raw_shipped_uom", "raw_shipment_date", "raw_eta_date", "carrier_name", "vehicle_lorry_no", "source_format", "legacy_etl_status", "anomaly_type", "ingested_at"])
+            _ingest_csv(tc, "ASN_LINES_RAW", asns)
+
+        response = tc.get("/api/v1/starvation")
+        assert response.status_code == 200
+        rows = {r["schedule_id"]: r for r in response.json()["items"]}
+        assert set(rows) == {"A", "B"}
+        for k, row in rows.items():
+            assert row["true_pickable_atp_qty"] == stock
+            assert row["legacy_total_available_qty"] == (100.0 if k == first else 20.0)
+            assert row["harmonized_total_available_qty"] == (100.0 if k == first else 20.0)
+            assert row["legacy_deficit_qty"] == (0.0 if k == first else 60.0)
+            assert row["true_net_deficit_qty"] == (0.0 if k == first else 60.0)
+
+
 def test_e2e_scenario_a_normal_supplier_delivery(tmp_path: Path) -> None:
     """Scenario A: Normal delivery -> clean inventory, zero shortages, CLEAN_3WAY_MATCH, repeat idempotent."""
     app = create_app(data_dir=tmp_path / "ws_a", db_path=":memory:", demo_mode=False, shared=False)

@@ -417,6 +417,7 @@ po_asn_rollup AS (
 base_bom AS (
     SELECT
         ps.schedule_id,
+        ps.scheduled_start_ts,
         ps.assembly_line_id,
         ps.assembly_line_name,
         ps.parent_part_num,
@@ -487,6 +488,29 @@ base_bom AS (
     LEFT JOIN po_asn_rollup pa
         ON b.component_part_num = pa.internal_part_num
 ),
+schedule_demands AS (
+    SELECT schedule_id, scheduled_start_ts, component_part_num,
+           SUM(gross_required_qty) AS schedule_demand
+    FROM base_bom
+    GROUP BY schedule_id, scheduled_start_ts, component_part_num
+),
+prior_demands AS (
+    SELECT schedule_id, component_part_num,
+           COALESCE(SUM(schedule_demand) OVER (
+               PARTITION BY component_part_num
+               ORDER BY scheduled_start_ts, schedule_id
+               ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+           ), 0.0) AS prior_demand
+    FROM schedule_demands
+),
+pegged_bom AS (
+    SELECT bb.* EXCLUDE (scheduled_start_ts) REPLACE (
+        GREATEST(0.0, bb.legacy_total_available_qty - pd.prior_demand) AS legacy_total_available_qty,
+        GREATEST(0.0, bb.harmonized_total_available_qty - pd.prior_demand) AS harmonized_total_available_qty
+    )
+    FROM base_bom bb
+    JOIN prior_demands pd USING (schedule_id, component_part_num)
+),
 core AS (
     SELECT
         bb.*,
@@ -513,7 +537,7 @@ core AS (
             )
             ELSE 0.0
         END AS expedited_freight_cost
-    FROM base_bom bb
+    FROM pegged_bom bb
     CROSS JOIN domain_policy dp
 )
 SELECT
