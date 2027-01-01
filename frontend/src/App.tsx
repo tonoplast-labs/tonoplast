@@ -38,9 +38,11 @@ export function App() {
   const [tables, setTables] = useState<TableSchemaMeta[]>([]);
   const [schemaName, setSchemaName] = useState('tonoplast');
   const [triageRows, setTriageRows] = useState<Record<string, unknown>[]>([]);
+  const [triageTotal, setTriageTotal] = useState(0);
   const [bomRows, setBomRows] = useState<Record<string, unknown>[]>([]);
   const [inventoryRows, setInventoryRows] = useState<Record<string, unknown>[]>([]);
   const [apRows, setApRows] = useState<Record<string, unknown>[]>([]);
+  const [apTotal, setApTotal] = useState(0);
   const [apSummary, setApSummary] = useState<Record<string, unknown>>({});
   const [auditMeta, setAuditMeta] = useState<{ chainValid: boolean; count: number }>({
     chainValid: true,
@@ -81,9 +83,11 @@ export function App() {
       setConfig(cfgRes);
       setSummary(sumRes);
       setTriageRows(triRes.items);
+      setTriageTotal(typeof triRes.count === 'number' ? triRes.count : triRes.items.length);
       setInventoryRows(invRes.items);
       setBomRows(bomRes.items);
       setApRows(apRes.items);
+      setApTotal(typeof apRes.count === 'number' ? apRes.count : apRes.items.length);
       setApSummary(apRes.summary);
       setTables(schRes.tables);
       setSchemaName(schRes.schema || 'tonoplast');
@@ -236,7 +240,7 @@ export function App() {
         summary={summary}
         activeView={activeView}
         explorerOpen={explorerOpen}
-        triageCount={triageRows.length}
+        triageCount={triageTotal}
         actionRequiredCount={actionRequiredCount}
         busy={busy}
         updateInfo={updateInfo}
@@ -314,6 +318,7 @@ export function App() {
                   config={config}
                   summary={summary}
                   triageRows={triageRows}
+                  triageTotal={triageTotal}
                   externalVerdict={triageVerdictFilter}
                   onVerdictChange={setTriageVerdictFilter}
                   onGoImport={(tableName) => {
@@ -328,6 +333,7 @@ export function App() {
                 <ApReconciliationTab
                   config={config}
                   apRows={apRows}
+                  apTotal={apTotal}
                   apSummary={apSummary}
                   onGoImport={() => {
                     setImportTargetTable('SUPPLIER_INVOICES');

@@ -51,6 +51,7 @@ interface TriageTabProps {
   config: WorkspaceConfigDto | null;
   summary: SummaryDto | null;
   triageRows: Record<string, unknown>[];
+  triageTotal?: number;
   externalVerdict?: string;
   onVerdictChange?: (verdict: string) => void;
   onGoImport: (tableName?: string) => void;
@@ -62,6 +63,7 @@ export function TriageTab({
   config,
   summary,
   triageRows,
+  triageTotal,
   externalVerdict,
   onVerdictChange,
   onGoImport,
@@ -279,6 +281,14 @@ export function TriageTab({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      {typeof triageTotal === 'number' && triageTotal > triageRows.length && (
+        <div
+          role="status"
+          className="shrink-0 border-b border-warning/35 bg-warning-soft px-3 py-1 text-[11px] font-medium text-warning"
+        >
+          Showing {triageRows.length.toLocaleString()} of {triageTotal.toLocaleString()} triage records. Action counts in the header reflect only loaded rows; export CSV/XLSX for the full queue.
+        </div>
+      )}
       {/* Dense Action & Filter Toolbar */}
       <div className="min-h-10 shrink-0 border-b border-border bg-surface-muted px-3 py-1 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">

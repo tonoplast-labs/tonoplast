@@ -50,6 +50,7 @@ const AP_LABELS: Record<string, { label: string; badge: string; hint: string }> 
 interface ApReconciliationTabProps {
   config: WorkspaceConfigDto | null;
   apRows: Record<string, unknown>[];
+  apTotal?: number;
   apSummary: Record<string, unknown>;
   onGoImport: () => void;
   onLoadDemo: () => Promise<void>;
@@ -58,6 +59,7 @@ interface ApReconciliationTabProps {
 export function ApReconciliationTab({
   config,
   apRows,
+  apTotal,
   apSummary,
   onGoImport,
   onLoadDemo,
@@ -177,6 +179,14 @@ export function ApReconciliationTab({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      {typeof apTotal === 'number' && apTotal > apRows.length && (
+        <div
+          role="status"
+          className="shrink-0 border-b border-warning/35 bg-warning-soft px-3 py-1 text-[11px] font-medium text-warning"
+        >
+          Showing {apRows.length.toLocaleString()} of {apTotal.toLocaleString()} AP invoice records. Summary KPIs reflect server totals; export CSV for the full dataset.
+        </div>
+      )}
       {/* Compact Top AP Totals Ribbon (Oracle Match Summary Strip style) */}
       <div className="shrink-0 border-b border-border bg-surface px-3 py-1.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center divide-x divide-border-light text-xs">
